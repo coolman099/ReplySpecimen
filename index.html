@@ -37,10 +37,18 @@ button:disabled{opacity:.5;cursor:default}.primary,.primary:hover{background:#bf
 dl{grid-template-columns:auto minmax(0,1fr);column-gap:12px}pre{font-size:13px}
 h1{margin-top:28px}textarea{height:335px}
 @media(max-width:740px){.grid{grid-template-columns:1fr}header small{display:none}textarea{height:225px}nav button{font-size:12px;padding:7px}dl{font-size:12px}header{height:66px}}
+#lab{margin-top:16px}#lab>.row:first-child{justify-content:space-between}
+.controls{align-items:flex-end;gap:15px}.controls label{display:grid;gap:6px;max-width:100%}
+select,input{min-width:0;max-width:100%;width:210px;background:var(--bg);color:var(--ink);padding:10px;border:1px solid var(--line);border-radius:8px;font:14px system-ui}
+#strip{display:flex;gap:4px;margin:12px 0 16px}#strip span{flex:1;border-radius:3px;height:10px;background:currentColor}
+.ok{color:#9cdeb1}.review{color:#ffbc86}.light .ok{color:#185838}.light .review{color:#984500}
+#matrix button{font-size:13px;text-align:left}#matrix td{overflow-wrap:anywhere}#matrix td:nth-child(3){font:13px monospace}
+#ruleHint,#liveCheck{overflow-wrap:anywhere}#liveCheck{font-weight:600;color:var(--accent)}.scroll table{min-width:580px}
+#lab summary{margin-bottom:12px}#lab{scroll-margin:20px}
 </style>
-<header><div class="brand"><b>{ }</b>ReplySpecimen</div><div class="row"><small>v0.2</small><button id="theme">Light mode</button></div></header>
+<header><div class="brand"><b>{ }</b>ReplySpecimen</div><div class="row"><small>v0.3</small><button id="theme">Light mode</button></div></header>
 <main><h1>Where did the answer go?</h1>
-<p>Debug an AI response or stream. Your input stays in this tab.</p>
+<p>Debug an AI response or stream. Your input stays in this tab. <a href="#lab">Test a migration ↓</a></p>
 <nav id="samples"><small>Try a case</small></nav>
 <div class="grid"><section><div class="row"><label for="raw">01 / JSON or stream</label><small id="size"></small></div>
 <textarea id="raw" spellcheck="false" autocomplete="off" placeholder="Paste a JSON body, SSE data lines or JSONL. Leave out keys and headers."></textarea>
@@ -53,7 +61,30 @@ h1{margin-top:28px}textarea{height:335px}
 <details><summary>Review synthetic data</summary><p id="scope"></p><pre id="preview"></pre></details></div></section></div>
 <section id="comparison" hidden><div class="row"><h2>Before and after</h2><button id="unpin">Remove baseline</button></div><p id="compareHint"></p>
 <div class="scroll"><table><thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Change</th></tr></thead><tbody id="rows"></tbody></table></div></section>
-<section id="fixes" hidden><small>03 / Extraction code</small><h2 id="codeTitle"></h2>
+<section id="lab">
+<div class="row"><small>03 / Compatibility lab</small><button id="exampleRule">Try a migration</button></div>
+<h2>Will my reader still work?</h2>
+<p>Start with a successful answer. Check its text path against 13 synthetic cases, or test another response from your own app.</p>
+<div class="row controls">
+<label for="mode">Rule<select id="mode"><option value="strict">Same text path</option><option value="portable">Any supported path</option></select></label>
+<label for="cap">Max output tokens<input id="cap" type="number" min="1" step="1" placeholder="Optional"></label>
+<button class="primary" id="lock">Use current result</button>
+</div>
+<p id="ruleHint" role="status">Try a migration to start with a typical Chat Completions response.</p>
+<div id="report" hidden>
+<div class="row"><button id="rules">↓ Rules JSON</button><button id="forget">Remove rule</button></div>
+<p id="liveCheck" role="status"></p>
+<div class="row"><strong id="score"></strong><span class="tip">Synthetic checks · includes deliberate failures</span></div>
+<div id="strip" aria-hidden="true"></div>
+<details open><summary>View cases and load an example</summary>
+<div class="scroll"><table><thead><tr><th>Load case</th><th>Result</th><th>Visible text path</th><th>Tokens</th></tr></thead><tbody id="matrix"></tbody></table></div></details>
+<p class="tip">This checks response structure, not your application code. A changed path can break a fixed reader. A matching path cannot guarantee a correct answer. Loading an example replaces the input.</p>
+</div>
+<details><summary>Estimate output cost</summary>
+<div class="row controls"><label for="rate">USD per million output tokens<input id="rate" type="number" min="0" step="any" placeholder="Your rate"></label><label for="calls">Requests<input id="calls" type="number" min="1" value="1000"></label></div>
+<p id="estimate" role="status"></p><p class="tip">Assumes one flat output price for every reported output token, including reasoning. Input, caching, tools and other charges are excluded.</p></details>
+</section>
+<section id="fixes" hidden><small>04 / Extraction code</small><h2 id="codeTitle"></h2>
 <p id="guidance"></p><div class="grid"><div><button id="python">↓ Python</button><pre id="py"></pre></div><div><button id="javascript">↓ JavaScript</button><pre id="js"></pre></div></div></section>
 <footer>OpenAI Chat &amp; Responses · Claude Messages · Gemini · DeepSeek · SenseNova<br>First chat choice or candidate only. Review synthetic examples before sharing. <a href="https://github.com/coolman099/ReplySpecimen">Source &amp; limitations</a></footer></main>
 <script id="core">
@@ -255,6 +286,61 @@ function analyze(events,stream=false,done=false,broken=false){
   tokens:(n??'?')+' / '+(total??'?'),events:stream?events.length:null,
   state:failed?'Error':broken?'Malformed':complete?'Finished':'Partial'};
 }
+// Contracts contain structural expectations only. Never serialize the source response.
+function contract(d,strict=true,max=null) {
+ if(!d||d.title!=='Answer found'||d.path==='—')throw Error('Choose a successful response as your baseline.');
+ if(max!==null&&(!Number.isSafeInteger(max)||max<1))throw Error('Use a positive whole number for the token limit.');
+ return {version:1,requireAnswer:true,path:strict?d.path:null,maxOutputTokens:max};
+}
+function validate(rule){
+ if(!rule||rule.version!==1||rule.requireAnswer!==true||
+   Object.keys(rule).some(k=>!['version','requireAnswer','path','maxOutputTokens'].includes(k))||
+   !(rule.path===null||typeof rule.path==='string'&&rule.path.length>0&&rule.path.length<=160)||
+   !(rule.maxOutputTokens===null||Number.isSafeInteger(rule.maxOutputTokens)&&rule.maxOutputTokens>0))
+  throw Error('Invalid v1 rules. Export a new rules file.');
+}
+function check(rule,d){
+ validate(rule);
+ const issues=[];
+ if(d.title!=='Answer found')issues.push(d.title);
+ if(rule.path!==null&&d.path!=='—'&&rule.path!==d.path)issues.push('Text path changed');
+ if(rule.maxOutputTokens!==null){
+  if(d.total==null)issues.push('Output count missing');
+  else if(d.total>rule.maxOutputTokens)issues.push('Over budget by '+(d.total-rule.maxOutputTokens)+' tokens');
+ }
+ return {pass:issues.length===0,issues,path:d.path,format:d.format,total:d.total??null};
+}
+function cost(d,price,calls){
+ if(d.total==null||!Number.isFinite(price)||price<0||!countToken(calls)||!calls)return null;
+ const spend=d.total*price*calls/1e6;
+ return Number.isFinite(spend)?spend:null;
+}
+function scenarios(){
+ const answer='Four.';
+ const chat=(content,extra={},finish_reason='stop',tokens=12)=>({
+  choices:[{message:{role:'assistant',content,...extra},finish_reason}],
+  usage:{completion_tokens:tokens}
+ });
+ const text={type:'text',text:answer};
+ const output={type:'message',role:'assistant',content:[{type:'output_text',text:answer}]};
+ const delta=content=>({choices:[{index:0,delta:{content},finish_reason:null}]});
+ const stream=[delta('Fo'),delta('ur.')];
+ return [
+  ['Chat · plain',chat(answer)],
+  ['Chat · text parts',chat([text])],
+  ['SenseNova · reasoning',{...chat(answer,{reasoning:'Example'},'stop',52),model:'sensenova-6.8-flash-lite'}],
+  ['DeepSeek · reasoning',{...chat(answer,{reasoning_content:'Example'}),model:'deepseek-reasoner'}],
+  ['Responses · direct',{status:'completed',output:[output],usage:{output_tokens:12}}],
+  ['Responses · shifted',{status:'completed',output:[{type:'reasoning',summary:[]},output],usage:{output_tokens:23}}],
+  ['Claude · thinking',{type:'message',content:[{type:'thinking',thinking:'Example'},text],stop_reason:'end_turn',usage:{output_tokens:32}}],
+  ['Gemini · thought',{candidates:[{content:{parts:[{thought:true,text:'Example'},{text:answer}]},finishReason:'STOP'}],usageMetadata:{thoughtsTokenCount:12,candidatesTokenCount:4}}],
+  ['Stream · complete',[...stream,{choices:[{index:0,delta:{},finish_reason:'stop'}],usage:{completion_tokens:12}}]],
+  ['Stream · interrupted',stream],
+  ['Chat · truncated',chat('Fo',{},'length')],
+  ['Chat · tool step',chat(null,{tool_calls:[{type:'function'}]},'tool_calls')],
+  ['Chat · expensive',chat(answer,{},'stop',1200)]
+ ];
+}
 function compare(before,after){
  const diff=(a,b,suffix='')=>a==null||b==null?'Unknown':(b>a?'+':'')+Number((b-a).toFixed(2))+suffix;
  return [['Diagnosis',before.title,after.title],['Format',before.format,after.format],
@@ -370,8 +456,57 @@ Object.assign(demo,{
  'DeepSeek':{model:'deepseek-reasoner',choices:[{message:{content:'Four.',reasoning_content:'Example'},finish_reason:'stop'}]},
  'SenseNova':{model:'sensenova-6.8-flash-lite',choices:[{message:{content:'Two plus two is four.',reasoning:'Example'},finish_reason:'stop'}],usage:{completion_tokens:52,completion_tokens_details:{reasoning_tokens:44}}}
 });
+let baseline;
+function calculate(){
+ const rate=$('rate').value,calls=Number($('calls').value);
+ const money=v=>v==null?'Unknown':v.toLocaleString('en-US',{style:'currency',currency:'USD',maximumFractionDigits:6});
+ const value=d=>d&&rate!==''?cost(d,Number(rate),calls):null;
+ const a=value(before),b=value(data);
+ $('estimate').textContent=!rate?'Enter your provider’s output rate.':(before?'Before '+money(a)+' · ':'')+'Current '+money(b)+(a!=null&&b!=null?' · Change '+money(b-a):'');
+}
+function lab(){
+ calculate();
+ $('lock').disabled=data?.title!=='Answer found';
+ $('report').hidden=true;
+ $('matrix').replaceChildren();$('strip').replaceChildren();
+ if(!baseline){$('rules').onclick=null;$('liveCheck').textContent='';$('ruleHint').textContent='Choose a successful result or try a migration.';return;}
+ let rule;
+ try{rule=contract(baseline,$('mode').value==='strict',$('cap').value===''?null:Number($('cap').value));}
+ catch(e){$('ruleHint').textContent=e.message;return;}
+ $('report').hidden=false;
+ $('ruleHint').textContent='Baseline · '+baseline.format+' · '+(rule.path||'Any supported text path');
+ $('rules').onclick=()=>download('reply.rules.json',JSON.stringify(rule,null,2));
+ const verdict=data?check(rule,data):null;
+ $('liveCheck').textContent=verdict?(verdict.pass?'Current response passes':'Current response needs review · '+verdict.issues.join(' · ')):'Inspect another response to check it.';
+ let passed=0;
+ const cases=scenarios();
+ for(const [name,sample] of cases){
+  const source=JSON.stringify(sample,null,2);
+  const result=check(rule,parseInput(source));
+  const row=document.createElement('tr'),cell=document.createElement('td'),btn=document.createElement('button');
+  btn.textContent=name;btn.onclick=()=>{dirty();$('raw').value=source;run();$('title').scrollIntoView({block:'center'});};
+  cell.append(btn);row.append(cell);
+  const mark=document.createElement('span');mark.className=result.pass?'ok':'review';$('strip').append(mark);
+  if(result.pass)passed++;
+  for(const value of [result.pass?'Pass':result.issues.join(' · '),result.path,result.total??'?']){
+   const td=document.createElement('td');td.textContent=value;row.append(td);
+  }
+  row.children[1].className=result.pass?'ok':'review';
+  $('matrix').append(row);
+ }
+ $('score').textContent=passed+' of '+cases.length+' pass';
+}
+$('exampleRule').onclick=()=>{
+ baseline={title:'Answer found',format:'Chat Completions',path:'choices[0].message.content'};
+ $('mode').value='strict';$('cap').value='100';lab();
+};
+$('lock').onclick=()=>{if(data?.title==='Answer found'){const {title,format,path}=data;baseline={title,format,path};lab();}};
+$('forget').onclick=()=>{baseline=null;lab();};
+$('mode').onchange=lab;$('cap').oninput=lab;
+$('calls').oninput=calculate;$('rate').oninput=calculate;
 let data,before,light=false;
 function renderComparison(){
+ lab();
  $('comparison').hidden=!before;
  $('rows').replaceChildren();
  if(!before)return;
@@ -434,6 +569,6 @@ $('javascript').onclick=()=>download('extract.js',$('js').textContent);
 $('theme').onclick=()=>{light=!light;document.documentElement.classList.toggle('light',light);$('theme').textContent=light?'Dark mode':'Light mode';};
 $('pin').onclick=()=>{if(data){const {title,format,path,total,n,share}=data;before={title,format,path,total,n,share};renderComparison();$('compareHint').textContent='Before saved. Choose a different sample or paste another response.';}};
 $('unpin').onclick=()=>{before=null;renderComparison();};
-$('run').onclick=run;$('raw').oninput=dirty;$('clear').onclick=()=>{before=null;$('raw').value='';dirty();$('raw').focus();};
+$('run').onclick=run;$('raw').oninput=dirty;$('clear').onclick=()=>{before=null;baseline=null;$('cap').value='';$('rate').value='';$('calls').value='1000';$('raw').value='';dirty();$('raw').focus();};
 document.querySelector('nav button').click();
 </script></html>
