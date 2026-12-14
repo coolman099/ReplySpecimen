@@ -3,7 +3,7 @@ import {spawnSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
-const {inspect,makeTest}=vm.runInNewContext(html.split('<script id="core">')[1].split('</script>')[0]+'\n;({inspect,makeTest})');
+const {inspect,makeTest,parseInput,fixes,compare}=vm.runInNewContext(html.split('<script id="core">')[1].split('</script>')[0]+'\n;({inspect,makeTest,parseInput,fixes,compare})');
 const secret='PRIVATE_SENTINEL_abc';
 const chat=(content,finish_reason='stop',extra={})=>({choices:[{finish_reason,message:{content,...extra}}]});
 const cases=[
@@ -45,8 +45,47 @@ vm.runInNewContext([...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(
 for(const button of nodes.samples.children){
  button.click();assert(!nodes.exports.hidden);nodes.save.click();nodes.test.click();
 }
-assert.equal(downloads.length,10);
+assert.equal(downloads.length,20);
 nodes.raw.value='invalid';nodes.raw.oninput();assert(nodes.exports.hidden);
 nodes.run.click();assert.equal(nodes.title.textContent,'Check the input');
 nodes.clear.click();assert.equal(nodes.raw.value,'');
 console.log('Simulated UI checks passed');
+
+const providerCases=[
+ [chat('Four.','stop',{reasoning:secret}),'chat','Four.'],
+ [{output:[{type:'reasoning'},{type:'message',content:[{type:'output_text',text:'Four.'}]}]},'responses','Four.'],
+ [{content:[{type:'thinking',thinking:secret},{type:'text',text:'Four.'}],stop_reason:'end_turn'},'claude','Four.'],
+ [{candidates:[{content:{parts:[{thought:true,text:secret},{text:'Four.'}]},finishReason:'STOP'}],usageMetadata:{thoughtsTokenCount:3,candidatesTokenCount:1}},'gemini','Four.'],
+ [[{choices:[{delta:{reasoning_content:secret}}]},{choices:[{delta:{content:'Fo'}}]},{choices:[{delta:{content:'ur.'},finish_reason:'stop'}]}],'chat','Four.'],
+ [[{type:'content_block_delta',delta:{type:'thinking_delta',thinking:secret}},{type:'content_block_delta',delta:{type:'text_delta',text:'Four.'}},{type:'message_stop'}],'claude','Four.'],
+ [[{type:'response.output_text.delta',delta:'Four.'},{type:'response.completed',response:{status:'completed',output:[{type:'message',content:[{type:'output_text',text:'Four.'}]}]}}],'responses','Four.'],
+ [[{candidates:[{content:{parts:[{text:'Four.'}]},finishReason:'STOP'}]}],'gemini','Four.']
+];
+for(const [r,kind,expected] of providerCases){
+ const stream=Array.isArray(r);
+ const d=parseInput(stream?r.map(e=>'data: '+JSON.stringify(e)).join('\r\n\r\n'):JSON.stringify(r));
+ assert.equal(d.kind,kind);
+ assert.equal(d.title,'Answer found');
+ assert.equal(d.stream,stream);
+ if(stream)assert.equal(d.state,'Finished');
+ const [py,js]=fixes(d);
+ const fn=stream?'collect':'extract';
+ assert(!JSON.stringify([d,py,js,makeTest(d)]).includes(secret));
+ assert.equal(vm.runInNewContext(js+'\n'+fn+'(r)',{r}),expected);
+ const script='import json\n'+py+'\nprint('+fn+'(json.loads(input())))';
+ const result=spawnSync(process.env.PYTHON||'python',['-c',script],{encoding:'utf8',input:JSON.stringify(r)});
+ assert.equal(result.stdout.trim(),expected,result.stderr);
+}
+const partial='data: {"choices":[{"delta":{"content":"Example"}}]}';
+assert.equal(parseInput(partial).title,'Incomplete stream');
+assert.equal(parseInput(partial+'\ndata: [DONE]').title,'Answer found');
+assert.equal(parseInput(partial+'\ndata: {').title,'Malformed stream');
+assert.equal(parseInput(partial+'\ndata: {"error":{}}').title,'Stream error');
+assert.equal(parseInput('{"candidates":[{"finishReason":"SAFETY"}]}').title,'Content filtered');
+assert.equal(parseInput('{"content":[],"stop_reason":"max_tokens"}').title,'Output limit reached');
+const gem=parseInput(JSON.stringify(providerCases[3][0]));
+assert.equal(gem.share,75);
+assert.equal(compare(gem,{...gem,share:50}).at(-1)[3],'-25 pp');
+assert.equal(parseInput(JSON.stringify(chat('x'))).share,null);
+assert.throws(()=>parseInput('{}'));
+console.log('Provider, stream, comparison and generated reader checks passed');

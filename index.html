@@ -21,18 +21,41 @@ h2{letter-spacing:-.035em;font-size:28px;line-height:1.2;margin:17px 0 12px}dl{d
 dt,dd{padding:8px 0;border-top:1px solid #396058}dt{color:#adcac0}dd{margin:0;text-align:right;overflow-wrap:anywhere}
 details{margin:18px 0}summary{cursor:pointer;font-weight:600}footer{padding:16px 0 40px;font-size:14px;color:#4b645c}
 @media(max-width:740px){.grid{grid-template-columns:1fr}header small{font-size:10px}.brand{font-size:17px}section{padding:16px}}
+:root{color-scheme:dark;--bg:#101717;--paper:#192323;--ink:#f2f7ed;--dim:#afc2be;--line:#354644;--button:#243533;--active:#305845;--accent:#bff493}
+:root.light{color-scheme:light;--bg:#f3f5ef;--paper:#fff;--ink:#193431;--dim:#425e59;--line:#c9d6cf;--button:#f1f6f1;--active:#d3efc6;--accent:#175b49}
+body,textarea,pre{background:var(--bg);color:var(--ink)}
+section,textarea,button,pre,header{border-color:var(--line)}
+section{background:var(--paper)}p,footer,.tip{color:var(--dim)}a,small,label{color:var(--accent)}
+button{color:var(--ink);background:var(--button)}
+button:hover,button[aria-pressed=true]{background:var(--active)}
+button:disabled{opacity:.5;cursor:default}.primary,.primary:hover{background:#bff493;color:#163b28}
+#panel{background:#103c36}#panel button{background:#e3f5eb;color:#123c36}#panel button:hover{background:#c2fa99}
+#panel pre{color:#e6f6ef;background:#0e2e29}#panel p{margin-bottom:12px}
+.tip{font-size:14px;margin-bottom:0}#meter{background:#38675b;border-radius:10px;overflow:hidden;height:7px}#fill{height:100%;background:#bff493}
+#comparison,#fixes{margin-top:16px}.scroll{overflow:auto}table{width:100%;text-align:left;font-size:14px;border-collapse:collapse}td,th{border-bottom:1px solid var(--line);padding:10px}th{color:var(--accent)}
+.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.grid>*{min-width:0}
+dl{grid-template-columns:auto minmax(0,1fr);column-gap:12px}pre{font-size:13px}
+h1{margin-top:28px}textarea{height:335px}
+@media(max-width:740px){.grid{grid-template-columns:1fr}header small{display:none}textarea{height:225px}nav button{font-size:12px;padding:7px}dl{font-size:12px}header{height:66px}}
 </style>
-<header><div class="brand"><b>{ }</b>ReplySpecimen</div><small>● Offline · v0.1</small></header>
+<header><div class="brand"><b>{ }</b>ReplySpecimen</div><div class="row"><small>v0.2</small><button id="theme">Light mode</button></div></header>
 <main><h1>Where did the answer go?</h1>
-<p>Inspect a model response. Recreate the failure with synthetic data you can share.</p>
+<p>Debug an AI response or stream. Your input stays in this tab.</p>
 <nav id="samples"><small>Try a case</small></nav>
-<div class="grid"><section><label for="raw">01 / Response JSON</label>
-<textarea id="raw" spellcheck="false" autocomplete="off" placeholder="Paste one JSON response here. Leave out headers and API keys."></textarea>
-<div class="row"><button id="run" class="primary">Inspect response</button><button id="clear">Clear</button></div></section>
+<div class="grid"><section><div class="row"><label for="raw">01 / JSON or stream</label><small id="size"></small></div>
+<textarea id="raw" spellcheck="false" autocomplete="off" placeholder="Paste a JSON body, SSE data lines or JSONL. Leave out keys and headers."></textarea>
+<div class="row"><button id="run" class="primary">Inspect response</button><button id="pin">Pin before</button><button id="clear">Clear</button></div>
+<p class="tip">Pin a result, then inspect another to compare. Clear removes both.</p></section>
 <section id="panel" aria-live="polite"><small>02 / Diagnosis</small><h2 id="title"></h2><p id="hint"></p><dl id="facts"></dl>
-<div id="exports"><div class="row"><button id="save">↓ Synthetic JSON</button><button id="test">↓ Python test</button></div>
-<details><summary>Review synthetic data</summary><pre id="preview"></pre></details></div></section></div>
-<footer>Works with non-streaming Chat Completions and Responses JSON. Only the first chat choice is checked. No API key, uploads or saved history. Review the synthetic example before sharing.</footer></main>
+<div id="exports"><div id="meter" hidden><div id="fill"></div></div>
+<p class="tip" id="note"></p>
+<div class="row"><button id="save">↓ Synthetic JSON</button><button id="test">↓ Python test</button></div>
+<details><summary>Review synthetic data</summary><p id="scope"></p><pre id="preview"></pre></details></div></section></div>
+<section id="comparison" hidden><div class="row"><h2>Before and after</h2><button id="unpin">Remove baseline</button></div><p id="compareHint"></p>
+<div class="scroll"><table><thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Change</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section id="fixes" hidden><small>03 / Extraction code</small><h2 id="codeTitle"></h2>
+<p id="guidance"></p><div class="grid"><div><button id="python">↓ Python</button><pre id="py"></pre></div><div><button id="javascript">↓ JavaScript</button><pre id="js"></pre></div></div></section>
+<footer>OpenAI Chat &amp; Responses · Claude Messages · Gemini · DeepSeek · SenseNova<br>First chat choice or candidate only. Review synthetic examples before sharing. <a href="https://github.com/coolman099/ReplySpecimen">Source &amp; limitations</a></footer></main>
 <script id="core">
 'use strict';
 function inspect(r){
@@ -41,7 +64,7 @@ function inspect(r){
  if(!valid(r)) throw Error('Paste one JSON object.');
  if(r.error) throw Error('The provider returned an error. Check its message locally before inspecting the answer.');
  const chat=Array.isArray(r.choices), resp=Array.isArray(r.output);
- if(chat===resp) throw Error('Expected either choices or output. Streams and SDK objects are unsupported.');
+ if(chat===resp) throw Error('Expected choices or output in the normalized response.');
  const c=r.choices?.[0], m=c?.message;
  if(chat && r.choices.length && (!valid(m)||'delta' in c)) throw Error('Expected a complete message in the first choice.');
  const clean=(s,list)=>list.includes(s)?s:'other';
@@ -101,6 +124,196 @@ function inspect(r){
  return {title:result[0],hint:result[1],fixture,path,format:chat?'Chat Completions':'Responses',stop,
  tokens:count(n)?n+' / '+(count(total)?total:'?'):reason?'Present, count unknown':'Not reported'};
 }
+const countToken = x => Number.isSafeInteger(x) && x >= 0;
+function family(r) {
+ if(Array.isArray(r?.choices)) return 'chat';
+ if(Array.isArray(r?.output)||r?.type?.startsWith?.('response.')) return 'responses';
+ if(Array.isArray(r?.candidates)||r?.promptFeedback||r?.usageMetadata) return 'gemini';
+ if(Array.isArray(r?.content)||/^(message_|content_block_)/.test(r?.type)) return 'claude';
+}
+function parseInput(source) {
+ const raw=source.trim();
+ if(raw.length>1000000) throw Error('Use at most one million characters.');
+ if(!raw) throw Error('Paste JSON or an event stream first.');
+ if(/^(data:|event:|:|id:|retry:)/m.test(raw)){
+  const events=[];
+  let done=false, broken=false;
+  for(const line of raw.split(/\r?\n/)){
+   if(!line.trim()||/^\s*(:|event:|id:|retry:)/.test(line))continue;
+   if(!/^\s*data:/.test(line))throw Error('Expected one data field per line.');
+   const value=line.replace(/^\s*data:/,'').trim();
+   if(done)throw Error('Found extra data after [DONE]. Paste one stream.');
+   if(value==='[DONE]'){done=true;continue;}
+   try{events.push(JSON.parse(value));}
+   catch{broken=true;}
+  }
+  return analyze(events,true,done,broken);
+ }
+ let value;
+ try{value=JSON.parse(raw);}
+ catch{
+  const lines=raw.split(/\r?\n/).filter(l=>l.trim());
+  if(lines.length<2)throw SyntaxError();
+  value=lines.map(l=>JSON.parse(l));
+ }
+ if(Array.isArray(value))return analyze(value,true);
+ if(value?.error)throw Error('Provider error. Check its message locally.');
+ return analyze([value],!!(value?.choices?.[0]?.delta||/^(response\.|message_|content_block_)/.test(value?.type)));
+}
+function analyze(events,stream=false,done=false,broken=false){
+ if(!events.length||events.length>10000)throw Error('Use 1–10,000 JSON events.');
+ const kinds=new Set(events.map(family).filter(Boolean));
+ if(kinds.size!==1)throw Error('Expected one supported response format. Check for mixed providers or error events.');
+ const kind=[...kinds][0], first=events[0];
+ const names={claude:'Claude Messages',gemini:'Gemini',responses:'Responses',chat:'Chat Completions'};
+ const model=events.find(e=>typeof e?.model==='string')?.model||'';
+ let format=kind==='chat'&&/^(deepseek|sensenova)/i.test(model)?(/^deepseek/i.test(model)?'DeepSeek':'SenseNova'):names[kind];
+ let total,n,usage,stop,tool=false,reason=false,refusal=false,ended=false,failed=false,path='—',visible=false;
+ const see=(v,p)=>{if(typeof v==='string'&&v.trim()){if(!visible)path=p;visible=true;}};
+ let full;
+ for(const e of events){
+  if(!e||typeof e!=='object'||Array.isArray(e))throw Error('Invalid event in stream.');
+  if(e.error||e.type==='error')failed=true;
+  if(kind==='chat'){
+   const c=e.choices?.find(x=>x?.index===0||x?.index==null);
+   if(!stream){full=e;continue;}
+   if(c?.message)throw Error('Expected chat deltas. Compare complete responses using Pin before.');
+   const m=c?.delta;
+   see(m?.content,'choices[0].delta.content');
+   reason ||= !!(m?.reasoning||m?.reasoning_content);
+   tool ||= !!(m?.tool_calls?.length||m?.function_call);
+   refusal ||= !!m?.refusal;
+   if(c?.finish_reason){ended=true;stop=c.finish_reason;}
+   usage=e.usage??usage;
+  }else if(kind==='responses'){
+   if(!stream){full=e;continue;}
+   if(e.type==='response.output_text.delta')see(e.delta,'response.output_text.delta');
+   if(e.type==='response.output_text.done')see(e.text,'response.output_text.done');
+   if(e.type?.includes('reasoning'))reason=true;
+   if(e.item?.type==='function_call')tool=true;
+   if(e.type?.includes('refusal'))refusal=true;
+   if(['response.completed','response.incomplete','response.failed'].includes(e.type)){
+    ended=true;failed ||= e.type==='response.failed';
+    if(Array.isArray(e.response?.output))full=e.response;
+    if(e.type==='response.incomplete')stop=e.response?.incomplete_details?.reason==='max_output_tokens'?'length':'incomplete';
+    usage=e.response?.usage;
+   }
+  }else if(kind==='claude'){
+   const blocks=e.content||e.message?.content||[e.content_block||e.delta];
+   blocks.forEach((b,i)=>{
+    if(['text','text_delta'].includes(b?.type))see(b.text,stream?'delta.text':'content['+i+'].text');
+    if(['thinking','thinking_delta','redacted_thinking'].includes(b?.type))reason=true;
+    if(b?.type==='tool_use')tool=true;
+   });
+   stop=e.stop_reason??e.delta?.stop_reason??stop;
+   refusal ||= stop==='refusal';
+   ended ||= e.type==='message_stop';
+   total=e.usage?.output_tokens??total;
+  }else{
+   const c=e.candidates?.find(x=>x?.index===0||x?.index==null);
+   (c?.content?.parts||[]).forEach((p,i)=>{
+    if(p?.thought)reason=true;
+    else see(p?.text,'candidates[0].content.parts['+i+'].text');
+    if(p?.functionCall)tool=true;
+   });
+   if(c?.finishReason){stop=c.finishReason;ended=true;}
+   if(e.promptFeedback?.blockReason){stop='SAFETY';ended=true;}
+   const u=e.usageMetadata;
+   n=u?.thoughtsTokenCount??n;
+   if(countToken(u?.candidatesTokenCount))total=countToken(n)?n+u.candidatesTokenCount:undefined;
+  }
+ }
+ const limits=['MAX_TOKENS','max_tokens','length'];
+ const filtered=['SAFETY','RECITATION','BLOCKLIST','PROHIBITED_CONTENT','SPII','IMAGE_SAFETY','content_filter'];
+ const finish=limits.includes(stop)?'length':filtered.includes(stop)?'content_filter':tool?'tool_calls':'stop';
+ const message={content:visible?'Example answer':''};
+ if(tool)message.tool_calls=[{}];
+ if(reason)message.reasoning='Example reasoning';
+ if(refusal)message.refusal='Example refusal';
+ const payload=full||{choices:[{message,finish_reason:finish}],usage};
+ const key=payload.choices?'completion_tokens':'output_tokens';
+ const u=payload.usage;
+ n=u?.[key+'_details']?.reasoning_tokens??n;
+ total=u?.[key]??total;
+ if(!full&&kind==='gemini'&&countToken(n))payload.usage={completion_tokens:total,completion_tokens_details:{reasoning_tokens:n}};
+ const d=inspect(payload);
+ if(!full){
+  d.path=path;
+  d.stop=[...limits,...filtered,'stop','STOP','end_turn','tool_use','tool_calls','refusal','stop_sequence','incomplete'].includes(stop)?stop:stop?'other':'—';
+ }
+ if(!countToken(n))n=undefined;
+ if(!countToken(total))total=undefined;
+ const share=n!==undefined&&total>0&&n<=total?100*n/total:null;
+ const complete=ended||(kind==='chat'&&done);
+ if(stream&&(!complete||broken||failed||stop==='incomplete')){
+  d.title=failed?'Stream error':broken?'Malformed stream':'Incomplete stream';
+  d.hint=(broken?'A data line could not be parsed. ':failed?'The provider sent an error. ':'The capture has no complete ending. ')+
+   (d.path==='—'?'No visible text was detected.':'Treat the captured text as partial.');
+ }
+ if(!stream&&failed)throw Error('Provider error. Inspect its message locally.');
+ return {...d,kind,format,stream,normalized:!full,total,n,share,
+  tokens:(n??'?')+' / '+(total??'?'),events:stream?events.length:null,
+  state:failed?'Error':broken?'Malformed':complete?'Finished':'Partial'};
+}
+function compare(before,after){
+ const diff=(a,b,suffix='')=>a==null||b==null?'Unknown':(b>a?'+':'')+Number((b-a).toFixed(2))+suffix;
+ return [['Diagnosis',before.title,after.title],['Format',before.format,after.format],
+ ['Text path',before.path,after.path],['Output tokens',before.total??'?',after.total??'?',diff(before.total,after.total)],
+ ['Reasoning tokens',before.n??'?',after.n??'?',diff(before.n,after.n)],
+ ['Reasoning share',percent(before),percent(after),diff(before.share,after.share,' pp')]];
+}
+function percent(d){return d.share==null?'Unknown':Number(d.share.toFixed(2))+'%';}
+function fixes(d){
+ const readers={
+ chat:[
+ `    choices = r.get("choices") or []
+    if not choices:
+        return ""
+    body = choices[0]["message"].get("content")
+    if isinstance(body, str):
+        return body
+    return "".join(p.get("text") or "" for p in body or []
+                   if p.get("type") in ("text", "output_text"))`,
+ `  const body = r.choices?.[0]?.message?.content;
+  if (typeof body === "string") return body;
+  return (body ?? []).filter(p => ["text","output_text"].includes(p.type))
+    .map(p => p.text).join("");`],
+ responses:[
+ `    return "".join(p.get("text") or "" for m in r.get("output", [])
+                   if m.get("type") == "message" for p in m.get("content") or []
+                   if p.get("type") in ("output_text", "text"))`,
+ `  return (r.output ?? []).filter(m => m.type === "message")
+    .flatMap(m => m.content ?? []).filter(p => ["output_text","text"].includes(p.type))
+    .map(p => p.text).join("");`],
+ claude:[
+ `    return "".join(p.get("text") or "" for p in r.get("content", [])
+                   if p.get("type") == "text")`,
+ `  return (r.content ?? []).filter(p => p.type === "text")
+    .map(p => p.text).join("");`],
+ gemini:[
+ `    return "".join(p.get("text") or "" for c in r.get("candidates", [])
+                   if c.get("index", 0) == 0
+                   for p in c.get("content", {}).get("parts", [])
+                   if not p.get("thought"))`,
+ `  return (r.candidates ?? []).filter(c => (c.index ?? 0) === 0)
+    .flatMap(c => c.content?.parts ?? []).filter(p => !p.thought)
+    .map(p => p.text).join("");`]};
+ if(d.stream){
+  readers.chat=[`    return "".join((c.get("delta") or {}).get("content") or ""
+                   for c in r.get("choices", []) if c.get("index", 0) == 0)`,
+  `  return (r.choices ?? []).filter(c => (c.index ?? 0) === 0)
+    .map(c => c.delta?.content).join("");`];
+  readers.claude=[`    delta = r.get("delta") or {}
+    return delta.get("text", "") if delta.get("type") == "text_delta" else ""`,
+  `  return r.delta?.type === "text_delta" ? r.delta.text : "";`];
+  readers.responses=[`    return r.get("delta", "") if r.get("type") == "response.output_text.delta" else ""`,
+  `  return r.type === "response.output_text.delta" ? r.delta : "";`];
+ }
+ const [py,js]=readers[d.kind];
+ return ['def extract(r):\n'+py+(d.stream?'\n\ndef collect(events):\n    return "".join(extract(e) for e in events)':''),
+ 'function extract(r) {\n'+js+'\n}'+(d.stream?'\nfunction collect(events) { return events.map(extract).join(""); }':'')];
+}
+
 function makeTest(d){
  return `"""Offline extraction check. Use python check_reply.py or python check_reply.py mymodule:extract."""
 import importlib
@@ -150,29 +363,64 @@ const demo={
  'Moved answer':{status:'completed',output:[{type:'reasoning',summary:[]},{type:'message',content:[{type:'output_text',text:'Four.'}]}]},
  'Refusal':{choices:[{message:{content:null,refusal:'Example refusal'},finish_reason:'stop'}]}
 };
-let data;
+Object.assign(demo,{
+ 'Cut stream':'data: {"choices":[{"index":0,"delta":{"content":"Part of an answer"}}]}\n\n',
+ 'Claude':{type:'message',content:[{type:'thinking',thinking:'Example'},{type:'text',text:'Four.'}],stop_reason:'end_turn',usage:{output_tokens:32}},
+ 'Gemini':{candidates:[{content:{parts:[{thought:true,text:'Example'},{text:'Four.'}]},finishReason:'STOP'}],usageMetadata:{thoughtsTokenCount:12,candidatesTokenCount:4}},
+ 'DeepSeek':{model:'deepseek-reasoner',choices:[{message:{content:'Four.',reasoning_content:'Example'},finish_reason:'stop'}]},
+ 'SenseNova':{model:'sensenova-6.8-flash-lite',choices:[{message:{content:'Two plus two is four.',reasoning:'Example'},finish_reason:'stop'}],usage:{completion_tokens:52,completion_tokens_details:{reasoning_tokens:44}}}
+});
+let data,before,light=false;
+function renderComparison(){
+ $('comparison').hidden=!before;
+ $('rows').replaceChildren();
+ if(!before)return;
+ $('compareHint').textContent=data?'Changes are after minus before. pp means percentage points. Compare similar requests.':'Before saved. Inspect another response to compare.';
+ if(!data)return;
+ for(const fields of compare(before,data)){
+  const row=document.createElement('tr');
+  for(const field of [...fields,...(fields.length===3?['—']:[])]){
+   const cell=document.createElement('td');cell.textContent=field;row.append(cell);
+  }
+  $('rows').append(row);
+ }
+}
 function reset(title,hint){
- data=null;$('exports').hidden=true;$('preview').textContent='';$('facts').replaceChildren();
+ data=null;$('pin').disabled=true;$('exports').hidden=true;$('fixes').hidden=true;
+ $('preview').textContent='';$('facts').replaceChildren();
  $('title').textContent=title;$('hint').textContent=hint;
+ $('size').textContent=($('raw').value||'').length.toLocaleString()+' chars';
+ renderComparison();
 }
 function run(){
  try{
-  if($('raw').value.length>1000000)throw Error('Use a response smaller than one million characters.');
-  const d=inspect(JSON.parse($('raw').value));
-  reset(d.title,d.hint);data=d;
-  for(const [name,value] of [['Format',d.format],['Stop / status',String(d.stop)],['First text',d.path],['Reasoning / output',d.tokens]]){
+  const d=parseInput($('raw').value);
+  reset(d.title,d.hint);data=d;$('pin').disabled=false;
+  const facts=[['Format',d.format],['Stop / status',String(d.stop)],['First text',d.path],['Reasoning / output',d.tokens],['Reasoning share',percent(d)]];
+  if(d.stream)facts.splice(1,0,['Stream',d.events+' events · '+d.state]);
+  for(const [name,value] of facts){
    const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=name;b.textContent=value;$('facts').append(a,b);
   }
+  $('meter').hidden=d.share==null;
+  $('fill').setAttribute('style','width:'+(d.share??0)+'%');
+  $('note').textContent=d.share==null?'No reliable split reported. A question mark means unknown.':
+   (d.total-d.n)+' other output tokens. Reasoning may be useful even when the share is high.';
+  $('scope').textContent=d.normalized?'Reduced Chat Completions example. The Python test checks text extraction on this example. Stream timing and provider-specific fields are omitted.':'Reduced example with invented text and counts. The Python test checks the first visible string.';
   $('preview').textContent=JSON.stringify(d.fixture,null,2);$('exports').hidden=false;
- }catch(e){reset('Check the input',e instanceof SyntaxError?'Paste valid JSON without HTTP headers, comments or Markdown.':e.message);}
+  $('fixes').hidden=false;$('codeTitle').textContent='Read visible text · '+d.format;
+  $('guidance').textContent=(d.stream?'Pass parsed JSON events to collect(events), excluding [DONE]. Use text deltas only. ':'Pass the parsed response object to extract(r). ')+
+   'These helpers skip separate reasoning fields. Check errors, refusals and completion status before display. Missing text cannot be recovered.';
+  const [py,js]=fixes(d);$('py').textContent=py;$('js').textContent=js;
+  renderComparison();
+ }catch(e){reset('Check the input',e instanceof SyntaxError?'Paste valid JSON, JSONL or SSE data lines. Remove HTTP headers and Markdown.':e instanceof TypeError?'Unexpected response structure. Check the provider format.':e.message);}
 }
 function dirty(){
- reset('Ready to inspect','Paste a complete JSON response, then select Inspect response.');
+ reset('Ready to inspect','Paste JSON or a stream, then select Inspect response.');
  document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed','false'));
 }
 for(const [name,example] of Object.entries(demo)){
  const b=document.createElement('button');b.textContent=name;
- b.onclick=()=>{dirty();b.setAttribute('aria-pressed','true');$('raw').value=JSON.stringify(example,null,2);run();};
+ b.onclick=()=>{dirty();b.setAttribute('aria-pressed','true');$('raw').value=typeof example==='string'?example:JSON.stringify(example,null,2);run();};
  $('samples').append(b);
 }
 function download(name,value){
@@ -181,6 +429,11 @@ function download(name,value){
 }
 $('save').onclick=()=>download('synthetic.json',$('preview').textContent);
 $('test').onclick=()=>download('check_reply.py',makeTest(data));
-$('run').onclick=run;$('raw').oninput=dirty;$('clear').onclick=()=>{$('raw').value='';dirty();$('raw').focus();};
+$('python').onclick=()=>download('extract.py',$('py').textContent);
+$('javascript').onclick=()=>download('extract.js',$('js').textContent);
+$('theme').onclick=()=>{light=!light;document.documentElement.classList.toggle('light',light);$('theme').textContent=light?'Dark mode':'Light mode';};
+$('pin').onclick=()=>{if(data){const {title,format,path,total,n,share}=data;before={title,format,path,total,n,share};renderComparison();$('compareHint').textContent='Before saved. Choose a different sample or paste another response.';}};
+$('unpin').onclick=()=>{before=null;renderComparison();};
+$('run').onclick=run;$('raw').oninput=dirty;$('clear').onclick=()=>{before=null;$('raw').value='';dirty();$('raw').focus();};
 document.querySelector('nav button').click();
 </script></html>
