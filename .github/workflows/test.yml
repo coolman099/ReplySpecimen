@@ -13,7 +13,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: node build.mjs --check
       - run: node test.mjs
+      - run: node lab.test.mjs
+      - name: Verify a recorded response against the example rules
+        run: node reply.mjs check examples/reply.rules.json examples/good.json
       - name: Check Chrome controls and downloaded examples
         run: |
           npm install --no-save --ignore-scripts --no-audit playwright-core@1.56.1

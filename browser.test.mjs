@@ -52,12 +52,32 @@ try {
       assert.equal(result.status,0,result.stderr);
     }
   }
+  await page.locator('#exampleRule').click();
+  assert.equal(await page.locator('#score').innerText(),'3 of 13 pass');
+  await page.locator('#mode').selectOption('portable');
+  assert.equal(await page.locator('#score').innerText(),'9 of 13 pass');
+  await page.locator('#mode').selectOption('strict');
+  await page.locator('#lock').click();
+  const savedRule = page.waitForEvent('download');
+  await page.locator('#rules').click();
+  const ruleText = await readFile(await (await savedRule).path(),'utf8');
+  assert(!ruleText.includes('PRIVATE_TEST_STRING'));
+  assert.equal(JSON.parse(ruleText).path,'choices[0].message.content');
+  await page.getByRole('button',{name:'Chat · expensive'}).click();
+  assert.match(await page.locator('#liveCheck').innerText(), /1100 tokens/);
+  await page.getByText('Estimate output cost',{exact:true}).click();
+  await page.locator('#rate').fill('2');
+  assert((await page.locator('#estimate').innerText()).includes('$2.40'));
+  await page.setViewportSize({width:375,height:820});
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
   await input.fill('{');
   await page.locator('#run').click();
   assert(await page.locator('#exports').isHidden());
   await page.locator('#clear').click();
   assert.equal(await input.inputValue(),'');
   assert(await page.locator('#comparison').isHidden());
+  assert(await page.locator('#report').isHidden());
+  assert.equal(await page.locator('#rate').inputValue(),'');
   assert.deepEqual(errors,[]);
   console.log('Chrome checks passed at mobile and desktop widths');
 } finally {
