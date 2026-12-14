@@ -1,0 +1,5 @@
+node_modules/
+captures/
+*.local.json
+*.local.jsonl
+*.local.sse

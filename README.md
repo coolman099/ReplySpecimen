@@ -1,10 +1,59 @@
-# ReplySpecimen v0.2
+# ReplySpecimen v0.3
 
 [**Open ReplySpecimen**](https://coolman099.github.io/ReplySpecimen/) · [Download ZIP](https://github.com/coolman099/ReplySpecimen/archive/refs/heads/main.zip) · [Report a wrong diagnosis](https://github.com/coolman099/ReplySpecimen/issues/new?template=diagnosis.md)
 
 **Your API returned HTTP 200. Why is your chat window empty?**
 
 Try the live app with its built-in examples, or extract the ZIP and open `index.html` offline. No install, API key or server required. Click **Token limit** and **Moved answer** to compare two cases. The first has no visible text. The second has an answer in the second output item, where a parser that only checks the first item would miss it.
+
+## Will a provider change break my parser?
+
+A parser that reads `choices[0].message.content` can work with plain Chat Completions and fail when the answer moves into an array of text parts. ReplySpecimen checks for this without sending any prompts or buying API credits.
+
+1. Open [Compatibility lab](https://coolman099.github.io/ReplySpecimen/#lab) and click **Try a migration**. This sets a plain chat path and a 100-token cap.
+2. With **Same text path**, 3 of 13 invented cases pass. Switch to **Any supported path** and 9 pass. The remaining cases include a broken stream, truncated text, a tool step and an answer over budget. These are designed test cases, not a provider ranking.
+3. Load a row to inspect its JSON. To start from your own API, inspect a successful response, choose a mode and optional cap, then click **Use current result**. Inspect your next response to see the verdict. **Pin before** is separate and compares usage.
+4. Download **Rules JSON** to reuse the check locally. It contains a schema version, an answer requirement, an optional field path and a token cap. Check it before sharing. Clear removes the active rule and pasted data.
+
+Use **Estimate output cost** with your own price per million output tokens. For example, 1,200 output tokens × 1,000 requests × $2 per million = $2.40. This is an output-only estimate, with no input, cache, tool or volume pricing. A reasoning token is not necessarily wasted.
+
+## Local command and CI
+
+Download and extract the ZIP. In Git Bash, open the extracted project folder. Use Node.js 20 or newer. The checker has no runtime package dependencies.
+
+```bash
+node reply.mjs demo
+node reply.mjs check examples/reply.rules.json examples/good.json
+node reply.mjs check examples/reply.rules.json examples/cut.sse
+```
+
+The second command passes. The third intentionally exits with code 1. It reports an incomplete stream, a changed path and absent token usage. Try your own files locally with the following commands.
+
+```bash
+node reply.mjs learn good.json > my.rules.json
+node reply.mjs check my.rules.json new.json stream.sse
+```
+
+Learning records the first visible path. Use the browser to export a portable rule or add a token cap. Check mode reads one capture per file and prints numbered JSON results in argument order. A cap fails closed if counts are missing. Exit codes are 0 for pass, 1 for failed checks or unreadable captures, and 2 for invalid setup. The demo prints all cases and exits successfully. Keep real responses outside your repository. CI logs include counts and structural paths. Use only reviewed synthetic captures in public workflows.
+
+For another project, copy `core.mjs`, `reply.mjs`, your rules and synthetic examples. After checkout and Node setup, add this step to an existing GitHub Actions job.
+
+```yaml
+- name: Check reply compatibility
+  run: node reply.mjs check examples/reply.rules.json examples/good.json
+```
+
+JavaScript users can also import the same functions directly.
+
+```js
+import { parseInput, contract, check } from './core.mjs';
+const good = parseInput('{"choices":[{"message":{"content":"Four."},"finish_reason":"stop"}]}');
+const rule = contract(good, true);
+const next = parseInput('{"choices":[{"message":{"content":""},"finish_reason":"length"}]}');
+console.log(check(rule, next).issues); // ['Output limit reached']
+```
+
+These checks compare recognized structure and completion signals. They do not execute your parser, verify answer accuracy, detect missing middle events or monitor live APIs. A tool step may be expected in your application. The included rules require a visible final answer.
 
 ## Try a comparison in 20 seconds
 
@@ -50,7 +99,7 @@ The fixture is a reduced parser example. It is not a complete provider response 
 
 ## Contributing
 
-Run `node test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. GitHub Actions also checks all ten examples in Chrome at 375 and 1280 pixels wide, tests all four downloads and verifies that Clear removes the input. To run these checks locally with Chrome installed, run `npm install --no-save --ignore-scripts playwright-core@1.56.1` followed by `node browser.test.mjs`.
+Edit the shared parser in `index.html`, then run `node build.mjs` to refresh `core.mjs`. CI checks that both match. Run `node test.mjs` and `node lab.test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. GitHub Actions also checks all ten examples in Chrome at 375 and 1280 pixels wide, tests the five downloads and the compatibility lab and verifies that Clear removes the input. To run these checks locally with Chrome installed, run `npm install --no-save --ignore-scripts playwright-core@1.56.1` followed by `node browser.test.mjs`.
 
 ## Publishing updates
 
