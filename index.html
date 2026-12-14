@@ -45,8 +45,16 @@ select,input{min-width:0;max-width:100%;width:210px;background:var(--bg);color:v
 #matrix button{font-size:13px;text-align:left}#matrix td{overflow-wrap:anywhere}#matrix td:nth-child(3){font:13px monospace}
 #ruleHint,#liveCheck{overflow-wrap:anywhere}#liveCheck{font-weight:600;color:var(--accent)}.scroll table{min-width:580px}
 #lab summary{margin-bottom:12px}#lab{scroll-margin:20px}
+#trace{margin-top:16px}#trace>.row:first-child{justify-content:space-between}
+.flow{display:grid;grid-template-columns:1fr 1.45fr 1fr;gap:18px;margin:18px 0}
+.flow>div{background:var(--bg);padding:15px;border-radius:10px;position:relative}
+.flow>div+div:before{content:'→';position:absolute;left:-17px;top:35%;color:var(--accent)}
+.flow strong{display:block;overflow-wrap:anywhere;margin-top:6px}
+#ribbon{display:flex;gap:2px;height:14px;margin:15px 0}#ribbon span{flex:1;border-radius:3px}
+#cursor{width:100%;padding:0;accent-color:#54b994;cursor:pointer}#timeline{margin-bottom:20px}
+@media(max-width:650px){.flow{grid-template-columns:1fr;gap:6px}.flow>div+div:before{content:''}.flow>div{padding:10px}}
 </style>
-<header><div class="brand"><b>{ }</b>ReplySpecimen</div><div class="row"><small>v0.3</small><button id="theme">Light mode</button></div></header>
+<header><div class="brand"><b>{ }</b>ReplySpecimen</div><div class="row"><small>v0.4</small><button id="theme">Light mode</button></div></header>
 <main><h1>Where did the answer go?</h1>
 <p>Debug an AI response or stream. Your input stays in this tab. <a href="#lab">Test a migration ↓</a></p>
 <nav id="samples"><small>Try a case</small></nav>
@@ -59,6 +67,21 @@ select,input{min-width:0;max-width:100%;width:210px;background:var(--bg);color:v
 <p class="tip" id="note"></p>
 <div class="row"><button id="save">↓ Synthetic JSON</button><button id="test">↓ Python test</button></div>
 <details><summary>Review synthetic data</summary><p id="scope"></p><pre id="preview"></pre></details></div></section></div>
+<section id="trace" hidden>
+<div class="row"><small>Response trace</small><button id="tryStream">Replay sample stream</button></div>
+<h2 id="headline"></h2>
+<div class="flow"><div><small>Input</small><strong id="sourceType"></strong></div><div><small>Visible text</small><strong id="location"></strong></div><div><small>Result</small><strong id="outcome"></strong></div></div>
+<div id="timeline" hidden>
+<div id="ribbon" aria-hidden="true"></div>
+<label for="cursor">Event position</label><input type="range" id="cursor" min="1" step="1">
+<div class="row"><button id="back">Previous</button><button id="play">Play</button><button id="forward">Next</button><span id="eventLabel" role="status"></span></div>
+<p class="tip">Move through parsed events in arrival order. The trace shows the diagnosis up to that point. The main panel always shows the full capture.</p>
+</div>
+<div class="row"><button id="reduce">Minimize case</button><button id="miniDownload" hidden>↓ Reduced case</button><button id="repair">Generate portable reader</button></div>
+<p class="tip" id="miniResult" role="status"></p><pre id="mini" hidden></pre>
+<div id="patch" hidden><h2>Replace a fixed text path</h2><p id="explain"></p><div class="row"><button id="portablePy">↓ Python library</button><button id="portableJs">↓ JavaScript module</button></div>
+<p class="tip">Use extract(response) for parsed JSON or collect(events) for parsed stream events. Verify status before display. These helpers cannot restore missing tokens or edit your project automatically.</p></div>
+</section>
 <section id="comparison" hidden><div class="row"><h2>Before and after</h2><button id="unpin">Remove baseline</button></div><p id="compareHint"></p>
 <div class="scroll"><table><thead><tr><th>Metric</th><th>Before</th><th>After</th><th>Change</th></tr></thead><tbody id="rows"></tbody></table></div></section>
 <section id="lab">
@@ -162,7 +185,11 @@ function family(r) {
  if(Array.isArray(r?.candidates)||r?.promptFeedback||r?.usageMetadata) return 'gemini';
  if(Array.isArray(r?.content)||/^(message_|content_block_)/.test(r?.type)) return 'claude';
 }
-function parseInput(source) {
+function parseInput(source){
+ const {events,stream,done,broken}=decode(source);
+ return analyze(events,stream,done,broken);
+}
+function decode(source) {
  const raw=source.trim();
  if(raw.length>1000000) throw Error('Use at most one million characters.');
  if(!raw) throw Error('Paste JSON or an event stream first.');
@@ -178,7 +205,7 @@ function parseInput(source) {
    try{events.push(JSON.parse(value));}
    catch{broken=true;}
   }
-  return analyze(events,true,done,broken);
+  return {events,stream:true,done,broken};
  }
  let value;
  try{value=JSON.parse(raw);}
@@ -187,9 +214,9 @@ function parseInput(source) {
   if(lines.length<2)throw SyntaxError();
   value=lines.map(l=>JSON.parse(l));
  }
- if(Array.isArray(value))return analyze(value,true);
+ if(Array.isArray(value))return {events:value,stream:true};
  if(value?.error)throw Error('Provider error. Check its message locally.');
- return analyze([value],!!(value?.choices?.[0]?.delta||/^(response\.|message_|content_block_)/.test(value?.type)));
+ return {events:[value],stream:!!(value?.choices?.[0]?.delta||/^(response\.|message_|content_block_)/.test(value?.type))};
 }
 function analyze(events,stream=false,done=false,broken=false){
  if(!events.length||events.length>10000)throw Error('Use 1–10,000 JSON events.');
@@ -349,6 +376,83 @@ function compare(before,after){
  ['Reasoning share',percent(before),percent(after),diff(before.share,after.share,' pp')]];
 }
 function percent(d){return d.share==null?'Unknown':Number(d.share.toFixed(2))+'%';}
+// Only emit recognized structural values. No free-form text crosses this boundary.
+function reduceCase(source){
+ const target=parseInput(source);
+ const {events,stream,done,broken}=decode(source);
+ if(broken)throw Error('Repair malformed data lines before minimizing.');
+ const fields=new Set(('choices message content role index finish_reason reasoning reasoning_content refusal tool_calls function_call output status incomplete_details reason type text thinking delta stop_reason content_block candidates parts thought functionCall finishReason promptFeedback blockReason usage completion_tokens_details output_tokens_details reasoning_tokens response item error').split(' '));
+ const words=new Set(('assistant stop length tool_calls function_call content_filter completed incomplete failed cancelled queued in_progress max_output_tokens message reasoning text output_text refusal thinking redacted_thinking tool_use end_turn stop_sequence max_tokens STOP MAX_TOKENS SAFETY RECITATION BLOCKLIST PROHIBITED_CONTENT SPII IMAGE_SAFETY content_block_start content_block_delta content_block_stop message_start message_stop message_delta text_delta thinking_delta response.output_text.delta response.output_text.done response.completed response.incomplete response.failed response.refusal.delta response.output_item.added error').split(' '));
+ function clean(v,k='',depth=0){
+  if(depth>24)return null;
+  if(Array.isArray(v))return v.map(x=>clean(x,k,depth+1));
+  if(v&&typeof v==='object')return Object.fromEntries(Object.entries(v).filter(([key])=>fields.has(key)).map(([key,x])=>[key,clean(x,key,depth+1)]));
+  if(k==='index')return v===0?0:1;
+  if(k==='reasoning_tokens')return v>0?1:0;
+  if(typeof v==='string'){
+   if(['role','finish_reason','status','reason','type','stop_reason','finishReason','blockReason'].includes(k))return words.has(v)?v:'other';
+   return v.trim()?'X':'';
+  }
+  return typeof v==='boolean'?v:null;
+ }
+ let obj=clean(stream?events:events[0]);
+ const encode=v=>done?v.map(e=>'data: '+JSON.stringify(e)).join('\n\n')+'\n\ndata: [DONE]':JSON.stringify(v);
+ const match=v=>{
+  try{
+   const d=parseInput(encode(v));
+   return d.kind===target.kind&&d.title===target.title&&d.path===target.path&&d.stream===target.stream&&d.stop===target.stop;
+  }catch{return false;}
+ };
+ if(!match(obj))throw Error('No safe reduction reproduced this diagnosis. No file created.');
+ const budget=Math.max(8,Math.min(400,Math.floor(3000000/encode(obj).length)));
+ let attempts=0;
+ function prune(v){
+  if(!v||typeof v!=='object'||attempts>=budget)return;
+  if(Array.isArray(v)){
+   for(let size=Math.max(1,Math.floor(v.length/2));size>=1&&attempts<budget;size=Math.floor(size/2)){
+    for(let i=v.length-size;i>=0&&attempts<budget;i-=size){
+     const removed=v.splice(i,size);attempts++;
+     if(!match(obj))v.splice(i,0,...removed);
+    }
+   }
+  }else{
+   for(const key of Object.keys(v)){
+    if(attempts>=budget)break;
+    const old=v[key];delete v[key];attempts++;
+    if(!match(obj))v[key]=old;
+   }
+  }
+  for(const child of Object.values(v)){if(attempts>=budget)break;prune(child);}
+ }
+ prune(obj);
+ const result=encode(obj);
+ if(result.length>source.length&&source.length<1000000&& !done)throw Error('No smaller synthetic case found.');
+ return {result,attempts,done};
+}
+function replay(source){
+ const {events,stream,done,broken}=decode(source);
+ if(!stream)return [];
+ const steps=events.map((e,i)=>{
+  const c=e.choices?.[0],delta=c?.delta||e.delta,parts=e.candidates?.[0]?.content?.parts||[];
+  let tag='Metadata';
+  if(e.error||e.type==='error'||e.type==='response.failed')tag='Error';
+  else if(delta?.reasoning||delta?.reasoning_content||delta?.type==='thinking_delta'||parts.some(p=>p.thought)||e.type?.includes('reasoning'))tag='Reasoning';
+  else if(delta?.tool_calls||e.item?.type==='function_call'||e.content_block?.type==='tool_use')tag='Tool';
+  else if(delta?.content||delta?.text||e.type==='response.output_text.delta'||parts.some(p=>p.text))tag='Text';
+  else if(c?.finish_reason||e.candidates?.[0]?.finishReason||['message_stop','response.completed','response.incomplete'].includes(e.type))tag='Finish';
+  return {tag,index:i+1};
+ });
+ if(broken)steps.push({tag:'Malformed data',index:events.length});
+ if(done)steps.push({tag:'Done',index:events.length});
+ return steps;
+}
+function snapshot(source,step){
+ const {events}=decode(source);
+ const slice=events.slice(0,step.index);
+ try{return analyze(slice,true,step.tag==='Done',step.tag==='Malformed data');}
+ catch{return {title:'Waiting for a supported event',path:'—'};}
+}
+
 function fixes(d){
  const readers={
  chat:[
@@ -398,6 +502,62 @@ function fixes(d){
  const [py,js]=readers[d.kind];
  return ['def extract(r):\n'+py+(d.stream?'\n\ndef collect(events):\n    return "".join(extract(e) for e in events)':''),
  'function extract(r) {\n'+js+'\n}'+(d.stream?'\nfunction collect(events) { return events.map(extract).join(""); }':'')];
+}
+
+// Generate a portable reader from the same per-format helpers shown in the UI.
+function portable(){
+ const py=[],js=[];
+ for(const kind of ['chat','responses','claude','gemini']){
+  for(const stream of [false,true]){
+   const [a,b]=fixes({kind,stream});
+   const name=kind+(stream?'_event':'_body');
+   py.push(a.split('\n\ndef collect')[0].replace('def extract','def '+name));
+   js.push(b.split('\nfunction collect')[0].replace('function extract','function '+name));
+  }
+ }
+ py.push(`def extract(r):
+    """Read visible text from one parsed response. Check completion separately."""
+    if 'choices' in r:
+        return chat_body(r)
+    if 'output' in r:
+        return responses_body(r)
+    if 'candidates' in r:
+        return gemini_body(r)
+    if 'content' in r:
+        return claude_body(r)
+    return ""
+
+
+def collect(events):
+    """Join text deltas from parsed events, excluding SSE framing."""
+    parts = []
+    for r in events:
+        if 'choices' in r:
+            parts.append(chat_event(r))
+        elif 'candidates' in r:
+            parts.append(gemini_event(r))
+        elif r.get('type', '').startswith('response.'):
+            parts.append(responses_event(r))
+        elif r.get('type') == 'content_block_delta':
+            parts.append(claude_event(r))
+    return "".join(parts)`);
+ js.push(`export function extract(r) {
+  if (r.choices) return chat_body(r);
+  if (r.output) return responses_body(r);
+  if (r.candidates) return gemini_body(r);
+  if (r.content) return claude_body(r);
+  return "";
+}
+export function collect(events) {
+  return events.map(r => {
+    if (r.choices) return chat_event(r);
+    if (r.candidates) return gemini_event(r);
+    if (r.type?.startsWith("response.")) return responses_event(r);
+    if (r.type === "content_block_delta") return claude_event(r);
+    return "";
+  }).join("");
+}`);
+ return [py.join('\n\n\n')+'\n',js.join('\n\n')+'\n'];
 }
 
 function makeTest(d){
@@ -456,6 +616,76 @@ Object.assign(demo,{
  'DeepSeek':{model:'deepseek-reasoner',choices:[{message:{content:'Four.',reasoning_content:'Example'},finish_reason:'stop'}]},
  'SenseNova':{model:'sensenova-6.8-flash-lite',choices:[{message:{content:'Two plus two is four.',reasoning:'Example'},finish_reason:'stop'}],usage:{completion_tokens:52,completion_tokens_details:{reasoning_tokens:44}}}
 });
+const streamExample=[
+ {choices:[{delta:{role:'assistant'}}]},
+ {choices:[{delta:{reasoning_content:'Example'}}]},
+ {choices:[{delta:{content:'Fo'}}]},
+ {choices:[{delta:{content:'ur.'}}]},
+ {choices:[{delta:{},finish_reason:'stop'}]},
+ {choices:[],usage:{completion_tokens:12}}
+];
+let timeline=[],timer=null;
+function pause(){
+ if(timer!==null)clearInterval(timer);
+ timer=null;$('play').textContent='Play';
+}
+function showStep(position){
+ if(!timeline.length)return;
+ const n=Math.max(1,Math.min(position,timeline.length));
+ $('cursor').value=n;
+ const step=timeline[n-1],r=snapshot($('raw').value,step);
+ $('eventLabel').textContent=n+' / '+timeline.length+' · '+step.tag;
+ $('location').textContent=r.path==='—'?'No text yet':r.path;
+ $('outcome').textContent=r.title;
+ $('back').disabled=n===1;$('forward').disabled=n===timeline.length;
+ if(n===timeline.length)pause();
+}
+function trace(d){
+ $('trace').hidden=false;
+ $('sourceType').textContent=d.format+(d.stream?' stream':' JSON');
+ $('location').textContent=d.path==='—'?'None found':d.path;
+ $('outcome').textContent=d.title;
+ $('headline').textContent=d.stream?'Replay the stream':'Follow the answer';
+ $('timeline').hidden=!d.stream;
+ $('miniResult').textContent='Create a synthetic case with the same diagnosis. Review it before sharing.';
+ if(!d.stream)return;
+ timeline=replay($('raw').value);
+ $('cursor').max=timeline.length;
+ const colors={Reasoning:'#d5afff',Text:'#77d5bb',Finish:'#b6eb65',Done:'#b6eb65',Error:'#ff806f','Malformed data':'#ff806f',Tool:'#ffce84'};
+ for(let i=0;i<timeline.length;i+=Math.ceil(timeline.length/100)){
+  const mark=document.createElement('span');mark.setAttribute('style','background:'+(colors[timeline[i].tag]||'#799193'));$('ribbon').append(mark);
+ }
+ showStep(timeline.length);
+}
+$('tryStream').onclick=()=>{
+ dirty();$('raw').value=streamExample.map(e=>'data: '+JSON.stringify(e)).join('\n\n')+'\n\ndata: [DONE]';run();showStep(1);
+};
+$('cursor').oninput=()=>{pause();showStep(Number($('cursor').value));};
+$('back').onclick=()=>{pause();showStep(Number($('cursor').value)-1);};
+$('forward').onclick=()=>{pause();showStep(Number($('cursor').value)+1);};
+$('play').onclick=()=>{
+ if(timer!==null)return pause();
+ if(Number($('cursor').value)===timeline.length)showStep(1);
+ if(timeline.length<2)return;
+ $('play').textContent='Pause';
+ timer=setInterval(()=>showStep(Number($('cursor').value)+1),550);
+};
+$('reduce').onclick=()=>{
+ try{
+  const raw=$('raw').value,{result,done}=reduceCase(raw);
+  $('miniResult').textContent=raw.length+' → '+result.length+' characters · Diagnosis and path verified. Review the synthetic case before sharing.';
+  $('mini').textContent=result;$('mini').hidden=false;$('miniDownload').hidden=false;
+  $('miniDownload').onclick=()=>download(done?'reduced.sse':'reduced.json',result);
+ }catch(e){$('miniResult').textContent='Could not reproduce this case safely in a smaller form. Try a complete capture.';}
+};
+$('repair').onclick=()=>{
+ $('patch').hidden=false;
+ $('explain').textContent=(data.path==='—'?'No visible text is available in this capture. ':'Detected '+data.path+'. ')+
+ 'The portable reader handles chat, Responses, Claude and Gemini shapes. It skips separate reasoning fields. Run it against your examples before replacing your current reader.';
+};
+$('portablePy').onclick=()=>download('replyspecimen.py',portable()[0]);
+$('portableJs').onclick=()=>download('reader.mjs',portable()[1]);
+
 let baseline;
 function calculate(){
  const rate=$('rate').value,calls=Number($('calls').value);
@@ -521,6 +751,9 @@ function renderComparison(){
  }
 }
 function reset(title,hint){
+ pause();timeline=[];$('trace').hidden=true;$('patch').hidden=true;
+ $('mini').textContent='';$('mini').hidden=true;$('miniDownload').hidden=true;$('miniDownload').onclick=null;
+ $('ribbon').replaceChildren();
  data=null;$('pin').disabled=true;$('exports').hidden=true;$('fixes').hidden=true;
  $('preview').textContent='';$('facts').replaceChildren();
  $('title').textContent=title;$('hint').textContent=hint;
@@ -530,7 +763,7 @@ function reset(title,hint){
 function run(){
  try{
   const d=parseInput($('raw').value);
-  reset(d.title,d.hint);data=d;$('pin').disabled=false;
+  reset(d.title,d.hint);data=d;trace(d);$('pin').disabled=false;
   const facts=[['Format',d.format],['Stop / status',String(d.stop)],['First text',d.path],['Reasoning / output',d.tokens],['Reasoning share',percent(d)]];
   if(d.stream)facts.splice(1,0,['Stream',d.events+' events · '+d.state]);
   for(const [name,value] of facts){

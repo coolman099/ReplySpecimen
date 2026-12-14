@@ -1,0 +1,12 @@
+[
+ {"input":{"choices":[{"message":{"reasoning":"skip","content":"Four."}}]},"expected":"Four."},
+ {"input":{"choices":[{"message":{"content":[{"type":"text","text":"Fo"},{"type":"text","text":"ur."}]}}]},"expected":"Four."},
+ {"input":{"output":[{"type":"reasoning"},{"type":"message","content":[{"type":"output_text","text":"Four."}]}]},"expected":"Four."},
+ {"input":{"content":[{"type":"thinking","thinking":"skip"},{"type":"text","text":"চার"}]},"expected":"চার"},
+ {"input":{"candidates":[{"content":{"parts":[{"thought":true,"text":"skip"},{"text":"Four."}]}}]},"expected":"Four."},
+ {"input":[{"choices":[{"delta":{"reasoning_content":"skip"}}]},{"choices":[{"delta":{"content":"Fo"}}]},{"choices":[{"delta":{"content":"ur."}}]}],"expected":"Four."},
+ {"input":[{"type":"response.output_text.delta","delta":"Four."},{"type":"response.output_text.done","text":"Four."}],"expected":"Four."},
+ {"input":[{"type":"content_block_delta","delta":{"type":"text_delta","text":"Four."}}],"expected":"Four."},
+ {"input":[{"candidates":[{"content":{"parts":[{"text":"Four."}]}}]}],"expected":"Four."},
+ {"input":{"choices":[{"message":{"content":null,"tool_calls":[{}]}}]},"expected":""}
+]

@@ -52,6 +52,28 @@ try {
       assert.equal(result.status,0,result.stderr);
     }
   }
+  await page.locator('#reduce').click();
+  assert(await page.locator('#miniDownload').isVisible());
+  assert(!(await page.locator('#mini').innerText()).includes('PRIVATE_TEST_STRING'));
+  await page.locator('#repair').click();
+  for(const [id,file] of [['portablePy','replyspecimen.py'],['portableJs','reader.mjs']]){
+    const ready=page.waitForEvent('download');
+    await page.locator('#'+id).click();
+    assert.equal(await readFile(await (await ready).path(),'utf8'),await readFile(file,'utf8'));
+  }
+  await page.locator('#tryStream').click();
+  assert.match(await page.locator('#eventLabel').innerText(),/1 \/ 7/);
+  await page.locator('#forward').click();
+  assert.match(await page.locator('#eventLabel').innerText(),/Reasoning/);
+  await page.locator('#forward').click();
+  assert.match(await page.locator('#location').innerText(),/delta.content/);
+  await page.locator('#back').click();
+  assert.equal(await page.locator('#location').innerText(),'No text yet');
+  await page.locator('#play').click();
+  await page.getByText('7 / 7 · Done',{exact:true}).waitFor({timeout:10000});
+  assert.equal(await page.locator('#outcome').innerText(),'Answer found');
+  await input.fill(JSON.stringify({choices:[{message:{content:'PRIVATE_TEST_STRING'}}]}));
+  await page.locator('#run').click();
   await page.locator('#exampleRule').click();
   assert.equal(await page.locator('#score').innerText(),'3 of 13 pass');
   await page.locator('#mode').selectOption('portable');

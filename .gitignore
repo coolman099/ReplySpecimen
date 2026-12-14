@@ -3,3 +3,4 @@ captures/
 *.local.json
 *.local.jsonl
 *.local.sse
+rust/target/

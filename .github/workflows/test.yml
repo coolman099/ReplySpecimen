@@ -16,6 +16,8 @@ jobs:
       - run: node build.mjs --check
       - run: node test.mjs
       - run: node lab.test.mjs
+      - run: node trace.test.mjs
+      - run: cargo test --manifest-path rust/Cargo.toml
       - name: Verify a recorded response against the example rules
         run: node reply.mjs check examples/reply.rules.json examples/good.json
       - name: Check Chrome controls and downloaded examples
