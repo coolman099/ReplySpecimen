@@ -1,8 +1,10 @@
 # ReplySpecimen
 
+[**Open ReplySpecimen**](https://coolman099.github.io/ReplySpecimen/) · [Download ZIP](https://github.com/coolman099/ReplySpecimen/archive/refs/heads/main.zip) · [Report a wrong diagnosis](https://github.com/coolman099/ReplySpecimen/issues/new?template=diagnosis.md)
+
 **Your API returned HTTP 200. Why is your chat window empty?**
 
-Open `index.html` in a browser. No install, API key or server required. Click **Token limit** and **Moved answer** to compare two cases. The first has no visible text. The second has an answer in the second output item, where a parser that only checks the first item would miss it.
+Try the live app with its built-in examples, or extract the ZIP and open `index.html` offline. No install, API key or server required. Click **Token limit** and **Moved answer** to compare two cases. The first has no visible text. The second has an answer in the second output item, where a parser that only checks the first item would miss it.
 
 ## Turn a failure into a bug report
 
@@ -27,7 +29,11 @@ The fixture is a reduced parser example. It is not a complete provider response 
 
 ## Contributing
 
-Run `node test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. For manual checks, open the page in Chrome, select all five examples, inspect both downloads, try malformed JSON, then Clear. Check the layout on a phone too.
+Run `node test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. GitHub Actions also checks all five examples in Chrome at 375 and 1280 pixels wide, tests both downloads and verifies that Clear removes the input. To run these checks locally with Chrome installed, run `npm install --no-save --ignore-scripts playwright-core@1.56.1` followed by `node browser.test.mjs`.
+
+## Publishing updates
+
+The live page is served from the root of the `gh-pages` branch. After tests pass on `main`, copy the tested `index.html` to that branch and keep `.nojekyll`. Check the Pages deployment in Actions before announcing an update.
 
 Please report issues with a synthetic example, expected and observed results, and browser version. Remove real prompts, account data and API credentials. For a new response format, include a failing synthetic test and a test that private text never reaches exports.
 
