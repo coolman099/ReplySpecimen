@@ -1,10 +1,58 @@
-# ReplySpecimen v0.3
+# ReplySpecimen v0.4
 
 [**Open ReplySpecimen**](https://coolman099.github.io/ReplySpecimen/) · [Download ZIP](https://github.com/coolman099/ReplySpecimen/archive/refs/heads/main.zip) · [Report a wrong diagnosis](https://github.com/coolman099/ReplySpecimen/issues/new?template=diagnosis.md)
 
 **Your API returned HTTP 200. Why is your chat window empty?**
 
 Try the live app with its built-in examples, or extract the ZIP and open `index.html` offline. No install, API key or server required. Click **Token limit** and **Moved answer** to compare two cases. The first has no visible text. The second has an answer in the second output item, where a parser that only checks the first item would miss it.
+
+## New in 0.4 · Diagnose an interrupted stream
+
+1. Select **Replay sample stream** below the inspector. Use **Next** twice. The third event introduces visible text, yet the reply is still incomplete.
+2. Select **Play** to reach the end. Move the slider back to see what a client would have received if the connection had dropped earlier. The main diagnosis always describes the whole capture.
+3. Paste your own saved SSE or JSONL stream to inspect the same sequence locally. The strip samples up to 100 positions. Purple indicates reasoning, teal text, green a finish marker, orange a tool, red an error and grey metadata. The slider visits every parsed event. Playback uses a fixed interval, not original network timing. A malformed line is flagged at the end of the trace.
+
+**Reduce a bug report.** Select **Minimize case**. The tool replaces free text, omits unrecognized fields and tries deleting fields and event groups. Every accepted deletion preserves the detected format family, stream mode, diagnosis, stop value and first text path. This is a bounded search, so the result may still contain unnecessary structure. A reduced capture is for reproducing an inspector result, not for replaying an actual provider request. It can change token counts and no longer reproduce a budget violation. Review its shape before sharing. If a safe reduction fails, no reduced file is offered.
+
+**Replace a brittle reader.** Select **Generate portable reader**. Download the Python or JavaScript reader and replace fixed field access with `extract(parsed_response)` or `collect(parsed_events)`. These exact downloads are checked in CI against the examples in [readers.json](examples/readers.json). This is replacement code for text extraction only. It does not rewrite an application, detect hallucinations, recover lost events or guarantee that a response is safe to display.
+
+## Read a response in Python, JavaScript or Rust
+
+The Python module and JavaScript ES module have no external dependencies. Run these examples from the project directory.
+
+```python
+import json
+from replyspecimen import extract
+
+with open("examples/good.json", encoding="utf-8") as f:
+    print(extract(json.load(f)))  # Four.
+```
+
+```js
+import { extract } from "./reader.mjs";
+console.log(extract({ content: [{ type: "text", text: "Four." }] }));
+```
+
+For Rust, use the local crate under `rust/`. From another project next to this repository, add these dependencies to Cargo.toml.
+
+```toml
+[dependencies]
+replyspecimen = { path = "../ReplySpecimen/rust" }
+serde_json = "1"
+```
+
+```rust
+fn main() {
+    let reply = serde_json::json!({"choices":[{"message":{"content":"Four."}}]});
+    assert_eq!(replyspecimen::extract(&reply), "Four.");
+}
+```
+
+All three readers accept complete objects or arrays of parsed deltas via separate functions. Remove SSE framing and [DONE] before using collect. The readers skip separate reasoning blocks. Inline thinking tags in plain text remain untouched. These libraries are distributed as source in this repository.
+
+## Benchmark saved captures
+
+Run `node bench.mjs` for a repeatable 10,000-capture workload cycling through 13 examples. Run `node bench.mjs captures/run.jsonl` for a local file. Put one full JSON response or one complete JSON array of events on each line. A stream split over multiple lines would be counted as multiple captures. The report includes counts by diagnosis, output totals where reported, invalid lines, elapsed time and local processing throughput. It never prints original text. This measures parsing and diagnosis on your computer, not API latency or model quality. Exit codes are 0 for valid captures, 1 for empty or partly invalid input and 2 for a file read failure.
 
 ## Will a provider change break my parser?
 
@@ -99,7 +147,9 @@ The fixture is a reduced parser example. It is not a complete provider response 
 
 ## Contributing
 
-Edit the shared parser in `index.html`, then run `node build.mjs` to refresh `core.mjs`. CI checks that both match. Run `node test.mjs` and `node lab.test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. GitHub Actions also checks all ten examples in Chrome at 375 and 1280 pixels wide, tests the five downloads and the compatibility lab and verifies that Clear removes the input. To run these checks locally with Chrome installed, run `npm install --no-save --ignore-scripts playwright-core@1.56.1` followed by `node browser.test.mjs`.
+Edit the shared parser in `index.html`, then run `node build.mjs` to refresh `core.mjs`, `replyspecimen.py` and `reader.mjs`. CI checks that both match. Run `node test.mjs` and `node lab.test.mjs` with Node 20+ and Python 3 on PATH. Set PYTHON to python3 if necessary. The tests execute the embedded parser and generated scripts, then simulate the page controls. GitHub Actions also checks all ten examples in Chrome at 375 and 1280 pixels wide, checks the portable downloads, replay controls and compatibility lab and verifies that Clear removes the input. To run these checks locally with Chrome installed, run `npm install --no-save --ignore-scripts playwright-core@1.56.1` followed by `node browser.test.mjs`.
+
+Run `node trace.test.mjs` for replay, reduction, reader and benchmark tests. Use `cargo test --manifest-path rust/Cargo.toml` for Rust. The first Cargo build downloads serde_json and its dependencies.
 
 ## Publishing updates
 
