@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>ReplySpecimen · Blank answer debugger</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f5f5ef;color:#192f2c;font:16px/1.5 system-ui,sans-serif}
+main,header{max-width:1140px;margin:auto;padding:0 4%}header{display:flex;align-items:center;justify-content:space-between;height:80px;border-bottom:1px solid #ced6ce}
+.brand{font-weight:750;font-size:20px;letter-spacing:-.8px}.brand b{background:#124f47;padding:5px 8px;color:#c9fd93;border-radius:8px;margin-right:8px}
+small,.tag,label{font:600 12px/1.5 monospace;letter-spacing:.06em;text-transform:uppercase}
+h1{font-size:clamp(34px,5vw,60px);letter-spacing:-.055em;line-height:1.07;margin:40px 0 12px}p{margin:8px 0 20px;color:#48615c}
+nav,.row{display:flex;align-items:center;flex-wrap:wrap;gap:8px}nav{margin:24px 0 16px}
+button{cursor:pointer;background:white;border:1px solid #c9d3cb;border-radius:8px;padding:9px 13px;color:#214b43;font:600 14px system-ui}button:hover,button[aria-pressed=true]{background:#dff3ce;border-color:#81a98c}
+.primary{background:#14564b;color:white;border-color:#14564b}.primary:hover{background:#203f38}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}section{min-width:0;background:white;padding:22px;border-radius:16px;border:1px solid #d7ddd5}
+textarea,pre{display:block;width:100%;background:#f5f7f4;border:1px solid #d9e0d9;border-radius:10px;color:#193e34;font:14px/1.55 monospace;padding:15px;white-space:pre-wrap;overflow-wrap:anywhere;overflow:auto}
+textarea{height:315px;resize:vertical;margin:13px 0}pre{max-height:300px}
+#panel{background:#123c36;color:white;border:none}#panel p{color:#d0dfda}#panel small{color:#bef09b}
+h2{letter-spacing:-.035em;font-size:28px;line-height:1.2;margin:17px 0 12px}dl{display:grid;grid-template-columns:auto 1fr;font:14px/1.6 monospace}
+dt,dd{padding:8px 0;border-top:1px solid #396058}dt{color:#adcac0}dd{margin:0;text-align:right;overflow-wrap:anywhere}
+details{margin:18px 0}summary{cursor:pointer;font-weight:600}footer{padding:16px 0 40px;font-size:14px;color:#4b645c}
+@media(max-width:740px){.grid{grid-template-columns:1fr}header small{font-size:10px}.brand{font-size:17px}section{padding:16px}}
+</style>
+<header><div class="brand"><b>{ }</b>ReplySpecimen</div><small>● Offline · v0.1</small></header>
+<main><h1>Where did the answer go?</h1>
+<p>Inspect a model response. Recreate the failure with synthetic data you can share.</p>
+<nav id="samples"><small>Try a case</small></nav>
+<div class="grid"><section><label for="raw">01 / Response JSON</label>
+<textarea id="raw" spellcheck="false" autocomplete="off" placeholder="Paste one JSON response here. Leave out headers and API keys."></textarea>
+<div class="row"><button id="run" class="primary">Inspect response</button><button id="clear">Clear</button></div></section>
+<section id="panel" aria-live="polite"><small>02 / Diagnosis</small><h2 id="title"></h2><p id="hint"></p><dl id="facts"></dl>
+<div id="exports"><div class="row"><button id="save">↓ Synthetic JSON</button><button id="test">↓ Python test</button></div>
+<details><summary>Review synthetic data</summary><pre id="preview"></pre></details></div></section></div>
+<footer>Works with non-streaming Chat Completions and Responses JSON. Only the first chat choice is checked. No API key, uploads or saved history. Review the synthetic example before sharing.</footer></main>
+<script id="core">
+'use strict';
+function inspect(r){
+ const valid=o=>o && typeof o==='object' && !Array.isArray(o);
+ const has=s=>typeof s==='string' && s.trim().length>0;
+ if(!valid(r)) throw Error('Paste one JSON object.');
+ if(r.error) throw Error('The provider returned an error. Check its message locally before inspecting the answer.');
+ const chat=Array.isArray(r.choices), resp=Array.isArray(r.output);
+ if(chat===resp) throw Error('Expected either choices or output. Streams and SDK objects are unsupported.');
+ const c=r.choices?.[0], m=c?.message;
+ if(chat && r.choices.length && (!valid(m)||'delta' in c)) throw Error('Expected a complete message in the first choice.');
+ const clean=(s,list)=>list.includes(s)?s:'other';
+ const stop=chat?clean(c?.finish_reason,['stop','length','tool_calls','content_filter','function_call',null]):
+ clean(r.status,['completed','incomplete','failed','cancelled','queued','in_progress']);
+ const why=clean(r.incomplete_details?.reason,['max_output_tokens','content_filter']);
+ let text=false,tool=false,reason=false,refusal=false,unknown=false,path='—',fixture;
+ function content(v,base){
+  if(v==null)return v;
+  if(typeof v==='string'){
+   if(has(v)){if(!text)path=base;text=true;return 'Example answer';}
+   return v?' ':'';
+  }
+  if(!Array.isArray(v)) throw Error('Unsupported content. Expected a string, null or list.');
+  return v.map((p,i)=>{
+   if(p?.type==='refusal'){refusal=true;return {type:'refusal',refusal:'Example refusal'};}
+   if(!['text','output_text'].includes(p?.type)||typeof p.text!=='string'){unknown=true;return {type:'other'};}
+   return {type:p.type,text:content(p.text,base+'['+i+'].text')};
+  });
+ }
+ const call={name:'example',arguments:'{}'};
+ if(chat){
+  fixture={choices:[]};
+  if(m){
+   const msg={role:'assistant',content:content(m.content,'choices[0].message.content')};
+   for(const k of ['reasoning','reasoning_content'])if(has(m[k])){reason=true;msg[k]='Example reasoning';}
+   if(has(m.refusal)){refusal=true;msg.refusal='Example refusal';}
+   if(Array.isArray(m.tool_calls)&&m.tool_calls.length){tool=true;msg.tool_calls=[{id:'call_1',type:'function',function:call}];}
+   if(m.function_call){tool=true;msg.function_call=call;}
+   fixture.choices.push({message:msg,finish_reason:stop});
+  }
+ }else{
+  fixture={status:stop,output:r.output.map((o,i)=>{
+   if(o?.type==='reasoning'){reason=true;return {type:'reasoning',summary:[]};}
+   if(o?.type==='function_call'){tool=true;return {type:'function_call',call_id:'call_1',...call};}
+   if(o?.type==='message')return {type:'message',role:'assistant',content:content(o.content,'output['+i+'].content')};
+   unknown=true;return {type:'other'};
+  })};
+  if(stop==='incomplete')fixture.incomplete_details={reason:why};
+ }
+ const key=chat?'completion_tokens':'output_tokens', n=r.usage?.[key+'_details']?.reasoning_tokens,total=r.usage?.[key];
+ const count=x=>Number.isSafeInteger(x)&&x>=0;
+ if(count(n))fixture.usage={[key+'_details']:{reasoning_tokens:n?8:0},[key]:n?(n===total?8:12):4};
+ const limit=stop==='length'||(stop==='incomplete'&&why==='max_output_tokens');
+ const blocked=stop==='content_filter'||(stop==='incomplete'&&why==='content_filter');
+ const reasoning=reason||(count(n)&&n>0);
+ const result=blocked?['Content filtered','Handle the filter status explicitly. Avoid displaying partial output.']:
+ refusal?['Refusal returned','Display the refusal separately from normal answer text.']:
+ ['failed','cancelled','queued','in_progress'].includes(stop)?['Response unfinished','Check status and wait for a completed response if still running.']:
+ limit?[text?'Answer cut short':'Output limit reached','The response hit its output limit. Check your token budget before retrying. Reasoning may use part of that budget.']:
+ stop==='incomplete'?['Incomplete response','Check incomplete_details locally before using this output.']:
+ text?['Answer found','Read the field below. For a list, collect all text parts in order. Keep reasoning separate.']:
+ tool||['tool_calls','function_call'].includes(stop)?['Tool step requested','Check for a tool call and validate its arguments. This may be an intermediate step.']:
+ unknown?['Unrecognized output','Some output types are unsupported. Inspect the original locally.']:
+ reasoning?['Reasoning without an answer','Reasoning is present but there is no visible answer. Check provider settings and the token budget. Do not display reasoning as the answer.']:
+ ['No answer text','Check for an empty response or a provider-specific message format.'];
+ return {title:result[0],hint:result[1],fixture,path,format:chat?'Chat Completions':'Responses',stop,
+ tokens:count(n)?n+' / '+(count(total)?total:'?'):reason?'Present, count unknown':'Not reported'};
+}
+function makeTest(d){
+ return `"""Offline extraction check. Use python check_reply.py or python check_reply.py mymodule:extract."""
+import importlib
+import json
+import sys
+
+# ${d.title}. This example contains synthetic fields only.
+reply = json.loads(r'''${JSON.stringify(d.fixture,null,2)}''')
+expected = ${JSON.stringify(d.path==='—'?'':'Example answer')}
+
+
+def reference(data):
+    if 'choices' in data:
+        messages = [c['message'] for c in data['choices'][:1]]
+    else:
+        messages = [o for o in data['output'] if o['type'] == 'message']
+    for message in messages:
+        body = message.get('content')
+        if isinstance(body, str):
+            if body.strip():
+                return body
+        else:
+            for part in body or []:
+                if part['type'] in ('text', 'output_text') and part['text'].strip():
+                    return part['text']
+    return ''
+
+
+if __name__ == '__main__':
+    extract = reference
+    if len(sys.argv) > 1:
+        module, name = sys.argv[1].split(':', 1)
+        extract = getattr(importlib.import_module(module), name)
+    actual = extract(reply)
+    if actual != expected:
+        raise SystemExit(f'FAIL expected {expected!r}, got {actual!r}')
+    print('PASS first visible text matches the synthetic case')
+`;
+}
+</script>
+<script>
+const $=id=>document.getElementById(id);
+const demo={
+ 'Token limit':{choices:[{message:{role:'assistant',content:'',reasoning_content:'Working…'},finish_reason:'length'}],usage:{completion_tokens:512,completion_tokens_details:{reasoning_tokens:512}}},
+ 'Tool call':{choices:[{message:{content:null,tool_calls:[{type:'function',function:{name:'get_time',arguments:'{}'}}]},finish_reason:'tool_calls'}]},
+ 'Reasoning only':{choices:[{message:{reasoning:'Working…',content:null},finish_reason:'stop'}]},
+ 'Moved answer':{status:'completed',output:[{type:'reasoning',summary:[]},{type:'message',content:[{type:'output_text',text:'Four.'}]}]},
+ 'Refusal':{choices:[{message:{content:null,refusal:'Example refusal'},finish_reason:'stop'}]}
+};
+let data;
+function reset(title,hint){
+ data=null;$('exports').hidden=true;$('preview').textContent='';$('facts').replaceChildren();
+ $('title').textContent=title;$('hint').textContent=hint;
+}
+function run(){
+ try{
+  if($('raw').value.length>1000000)throw Error('Use a response smaller than one million characters.');
+  const d=inspect(JSON.parse($('raw').value));
+  reset(d.title,d.hint);data=d;
+  for(const [name,value] of [['Format',d.format],['Stop / status',String(d.stop)],['First text',d.path],['Reasoning / output',d.tokens]]){
+   const a=document.createElement('dt'),b=document.createElement('dd');a.textContent=name;b.textContent=value;$('facts').append(a,b);
+  }
+  $('preview').textContent=JSON.stringify(d.fixture,null,2);$('exports').hidden=false;
+ }catch(e){reset('Check the input',e instanceof SyntaxError?'Paste valid JSON without HTTP headers, comments or Markdown.':e.message);}
+}
+function dirty(){
+ reset('Ready to inspect','Paste a complete JSON response, then select Inspect response.');
+ document.querySelectorAll('nav button').forEach(b=>b.setAttribute('aria-pressed','false'));
+}
+for(const [name,example] of Object.entries(demo)){
+ const b=document.createElement('button');b.textContent=name;
+ b.onclick=()=>{dirty();b.setAttribute('aria-pressed','true');$('raw').value=JSON.stringify(example,null,2);run();};
+ $('samples').append(b);
+}
+function download(name,value){
+ const url=URL.createObjectURL(new Blob([value],{type:'text/plain;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);
+}
+$('save').onclick=()=>download('synthetic.json',$('preview').textContent);
+$('test').onclick=()=>download('check_reply.py',makeTest(data));
+$('run').onclick=run;$('raw').oninput=dirty;$('clear').onclick=()=>{$('raw').value='';dirty();$('raw').focus();};
+document.querySelector('nav button').click();
+</script></html>
