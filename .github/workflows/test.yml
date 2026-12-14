@@ -14,3 +14,7 @@ jobs:
         with:
           python-version: '3.12'
       - run: node test.mjs
+      - name: Check Chrome controls and downloaded examples
+        run: |
+          npm install --no-save --ignore-scripts --no-audit playwright-core@1.56.1
+          node browser.test.mjs
